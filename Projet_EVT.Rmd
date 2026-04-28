@@ -1,0 +1,551 @@
+---
+title: "Projet-EVT"
+author: "Valentin FRIED - Adele GERY - Baptiste GIRAUDON"
+date: "`r Sys.Date()`"
+output: 
+  html_document:
+    toc: true
+    toc_float:
+      collapsed: false
+      smooth_scroll: true
+    number_sections: true
+    theme: simplex
+    highlight: tango
+---
+
+# **Bibliothèques et importation de la base de données**
+
+```{r}
+library(readxl)
+library(dplyr)
+library(evir)
+library("extRemes")
+library(copula)
+library(e1071)
+library(lmtest)
+library(POT)
+```
+
+# **Problématique**
+
+**Comment l'analyse des valeurs extrêmes peut-elle aider à mieux comprendre la volatilité et les risques associés aux rendements du Bitcoin sur les marchés financiers ?**
+
+# **Analyse et nettoyage de la base de données**
+
+```{r}
+data <- read.csv('/Users/valentinfried/Downloads/Bitcoin History.csv', header = TRUE, sep = ",")
+
+rendements <- (data$Change..)
+
+data_rendements <- data.frame(rendements)
+data_rendements$date <- data$Date
+```
+
+On commence par charger nos données à l'aide de notre CSV. Puis nous déclarons que nous indiquons où sont nos rendements. On s'occupe ensuite de créer un dataFrame avec nos rendements ainsi que les dates associés.
+
+```{r}
+# Sommaire
+summary(data_rendements)
+
+# Dimensions
+dim(data_rendements)
+
+# Noms des colonnes
+names(data_rendements)
+```
+
+Ici, nous nous assurons que tout a été correctement chargé.
+
+```{r}
+# valeurs manquantes
+colSums(is.na(data_rendements))
+```
+
+Nous vérifions par la suite qu'il n'y a aucune valeur NA.
+
+```{r}
+#Type des variables
+str(data_rendements)
+```
+
+Nous obsservons la structure de notre data et nous remarquons que les dates ne sont pas dans le bon format. Nous appliquons alors très rapidement une fonction qui convertit nos dates dans le bon format puis nous affichons à nouveau la structure afin de vérifier que tout s'est bien passé.
+
+```{r}
+#convertir Date_mesure de num en Date
+data_rendements$date <- as.Date(data_rendements$date, format = "%b %d, %Y")
+
+str(data_rendements)
+```
+
+Au cas où nous aurions besoins de faire une étude sur les mois, années ou jours, nous créeons trois autres colonnes où sont décomposés ces trois caractéristiques.
+
+```{r}
+# Création de deux nouvelles colonnes pour extraire le mois et l'année de la date des rendements
+data_rendements$Annee <- lubridate::year(data_rendements$date)
+data_rendements$Mois <- lubridate::month(data_rendements$date)
+data_rendements$Jour <- lubridate::day(data_rendements$date)
+str(data_rendements)
+```
+
+```{r}
+# Changement de mes rendements en chiffre et non pourcentage
+data_rendements <- data_rendements %>%
+  mutate(rendements = as.numeric(gsub("%", "", rendements)) / 100)
+```
+
+Etant donné que notre data est initialement chargée avec des rendements en pourcentage, nous appliquons une fonction qui permet de transformer ces pourcentages et chiffres à virgule.
+
+Nous allons maintenant pouvoir passer à la première étape de notre étude, la visualisation.
+
+# **Visualisations**
+
+```{r}
+library(TSstudio)
+
+# Charger les packages nécessaires
+library(ggplot2)  # Pour la création de graphiques
+
+# Convertir 'Date' en datetime et 'Price' en numeric
+data$Date <- as.Date(data$Date, format='%b %d, %Y')
+data$Price <- as.numeric(gsub(',', '', data$Price))
+
+# Tracer la série temporelle
+ggplot(data, aes(x = Date, y = Price)) +
+  geom_line(color = "blue") +
+  labs(title = "Bitcoin Price Time Series",
+       x = "Date",
+       y = "Price (USD)") +
+  theme_minimal() +
+  theme(axis.text.x = element_text(angle = 45, hjust = 1))  # Rotation des étiquettes de l'axe x
+
+# Histogramme de la distribution avec fenêtre réduite
+ggplot(data_rendements, aes(x = rendements)) +
+geom_histogram(bins = 100,fill = "blue", color = "black") +
+  labs(title = "Distribution des Rendements du Bitcoin avec fenêtre réduite", x = "Rendements", y = "Fréquence") +
+  theme_minimal() +
+  xlim(-0.25,0.25)
+
+# Histogramme de la distribution
+ggplot(data_rendements, aes(x = rendements)) +
+geom_histogram(bins = 1000,fill = "blue", color = "black") +
+  labs(title = "Distribution des Rendements du Bitcoin", x = "Rendements", y = "Fréquence") +
+  theme_minimal()
+```
+
+La distribution des rendements du Bitcoin offre un premier aperçu quant à la volatilité de cette cryptomonnaie. Graphiquement, les rendements du Bitcoin semblent suivre une distribution qui ressemble à une courbe en cloche, évoquant ainsi une distribution normale, souvent observée dans le monde financier pour de nombreux actifs.Cependant, cette apparence peut être trompeuse. En examinant de plus près les données, on constate que les rendements du Bitcoin présentent des caractéristiques de queues épaisses, suggérant la présence de rendements extrêmes bien au-delà de ce que la théorie de la distribution normale prévoirait. On remarque notamment graphiquement du fait que sans limite d'échellen le grahpique s'étend entre -1 et plus de 3 ce qui suggère des rendements très extrêmes. Ces rendements extrêmes, tant à la hausse qu'à la baisse, sont des manifestations de la forte volatilité du Bitcoin, qui peut être amplifiée par divers facteurs tels que la spéculation, les événements géopolitiques, les réglementations gouvernementales et même les tweets influents.
+
+Afin de mieux les apercevoir, nous allons génerer un diagrmme en boîte des rendements :
+
+```{r}
+# Diagramme en boîte des rendements
+rendements = data_rendements$rendements
+boxplot(rendements)
+
+```
+
+Observations :
+
+-   La médiane des rendements est représentée par la ligne qui traverse la bôite. Elle se situe tout proche de 0, ce qui suggère que la valeur centrale des rendements est quasi-nulle.
+-   La bôite qui est entre le premier quartile et le troisième quartiel est plutôt étroite. Celle ci représente donc 50% des observations des rendements. Autrement dit, il s'agit dans cette espace des rendements durant des périodes de faible volatilité.
+-   Les moustaches du diagramme en boîte sont inégales ; celle entre la valeur minimale et le premier quartile est bien plus courte que l'autre. Cela est dû à une valeur très extrême dans les rendements positifs (300%)
+
+```{r}
+# Affichage courbe rendements
+ggplot(data_rendements, aes(x = date, y = rendements)) +
+  geom_line() +
+  labs(title = "Rendements du Bitcoin au Fil du Temps", x = "Date", y = "Rendements") +
+  theme_minimal()
+```
+
+Voici ici l'affichage des rendements du bitcoin au fil du temps avec tout de même des des valeurs particuièrement forte dont notamment encore une (300%).
+
+## **Statistiques des rendements**
+
+Dans le cadre de notre analyse statistique des rendements du Bitcoin, nous avons procédé à un résumé descriptif qui met en évidence plusieurs aspects clés de la distribution.
+
+```{r}
+# Utilisation de la fonction summary() pour obtenir les statistiques
+summary(rendements)
+
+```
+
+Le minimum observé sur la période étudiée est de -0.5721 (-57%), indiquant le rendement le plus faible enregistré.
+
+Le premier quartile se situe à -0.01180 (- 1.2%), ce qui signifie que 75% des rendements enregistrés sont supérieurs à cette valeur. La médiane, quant à elle, est de 0.00000 (0%), illustrant une valeur centrale qui sépare notre ensemble de données en deux parts égales. La moyenne des rendements est légèrement positive, s'établissant à 0.00418 (0.4%), ce qui peut signaler une tendance générale à la hausse, bien que celle-ci soit modeste.
+
+Le troisième quartile est de 0.01780 (1.8%), montrant que 75% des rendements sont inférieurs à ce seuil et que les 25% restants pourraient être considérés comme des rendements relativement élevés par rapport au reste de l'échantillon. Enfin, le maximum de 3.36840 (337%) est remarquable, car il représente un rendement extrêmement positif. Ce chiffre est important car il peut refléter un pic de spéculation ou un événement de marché très favorable.
+
+# **Analyse des valeurs extrêmes**
+
+## **Variance, écart-type, volatilité, kurtosis**
+
+```{r}
+# Calcul de la variance des rendements
+variance_rendements <- var(data_rendements$rendements)
+ecart_type_rendements <- sqrt(variance_rendements)
+
+cat("Variance de rendements :", variance_rendements, "\n")
+cat("Écart-type de rendements :", ecart_type_rendements, "\n")
+
+```
+
+La variance des rendements, calculée à 0.00506644 (0.05%), mesure la dispersion des rendements par rapport à leur moyenne. On remarque ici que la variance est relativement faible ce qui suggère que les rendements journaliers ne s'écartent pas massivement de la moyenne.
+
+L'écart-type des rendements est de 0.07117893 (7.12%), ce qui nous donne une idée de la volatilité des rendements. En effet, l'écart-type est la racine carrée de la variance et il fournit une mesure de dispersion plus interprétable, étant dans les mêmes unités que les rendements eux-mêmes. Cette valeur montre que les rendements ont tendance à varier dans une gamme d'environ ±7.12% autour de la moyenne quotidienne.
+
+```{r}
+# Le facteur de 256.5 est supposé pour une année de 256.5 jours de bourse
+volatilite_annuelle <- sd(data_rendements$rendements) * sqrt(256.5)
+
+cat("Volatilité annuelle des rendements :", volatilite_annuelle, "\n")
+
+```
+
+La volatilité annuelle des rendements, quant à elle, s'établit à 1.139975 (113%). Cette valeur est obtenue en annualisant l'écart-type quotidien (en utilisant le facteur de racine carrée de 256.5 jours de bourse par an), offrant ainsi une perspective sur le degré de variation des rendements sur une base annuelle. Une volatilité de plus de 113% est indicatrice d'un niveau de risque élevé, ce qui est cohérent avec la nature volatile des cryptomonnaies et donc la présence de valeurs extrêmes.
+
+```{r}
+# Calculer le kurtosis des rendements
+kurtosis_rendements <- kurtosis(data_rendements$rendements)
+cat("Kurtosis :", kurtosis_rendements, "\n")
+```
+
+Enfin, le kurtosis des rendements est de 1031.254, ce qui est extrêmement élevé et indique une distribution des rendements avec des queues lourdes et des valeurs extrêmes plus fréquentes que ce que l'on observerait dans une distribution normale. Un kurtosis élevé est souvent interprété comme un signe de risque potentiel, car il implique une plus grande probabilité d'occurrence d'événements de marché extrêmes, soit des gains soit des pertes significatives.
+
+## **Var et TVar**
+
+Dans notre analyse de valeurs extrêmes, nous avons estimé la Value at Risk (VaR) et la Tail Value at Risk (TVaR) pour les rendements du Bitcoin. La VaR est une mesure statistique qui permet d'estimer le risque de perte sur un portefeuille d'investissements. La TVaR est souvent considérée comme une mesure plus robuste du risque, car elle prend en compte la forme de la queue de la distribution des pertes potentielles au-delà de la VaR.
+
+```{r}
+#VaR
+Var.data_rendements=quantile(data_rendements$rendements,probs=c(0.90,0.95,0.99))
+Var.data_rendements
+```
+
+Dans un premier temps, nous avons calculé la VaR aux niveaux de confiance de 90%, 95% et 99%. Les valeurs correspondantes de la VaR sont respectivement de 0.046360, 0.072430 et 0.151038. Cela signifie que, avec un niveau de confiance de 90%, nous ne nous attendons pas à perdre plus de 4.636% de la valeur du portefeuille en une seule journée. À 95% de confiance, cette perte potentielle monte à 7.243%, et à 99% à 15.1038%. Ces chiffres montent avec le niveau de confiance, reflétant une plus grande certitude quant à l'étendue de la perte potentielle.
+
+```{r}
+# Initialisation d'une liste afin de stocker les valeurs au-dessus de chaque VaR
+valeurs_au_dessus <- list()
+
+# Calcul des valeurs 
+for (i in seq(from = 0.90, to = 0.99, by = 0.01)) {
+  valeurs_au_dessus[[as.character(i)]] <- data_rendements$rendements[data_rendements$rendements > quantile(data_rendements$rendements, probs = i)]
+}
+
+# Concaténation de toutes les valeurs
+valeurs_au_dessus <- unlist(valeurs_au_dessus)
+
+# Calcul TVaR comme la moyenne des valeurs au-dessus de chaque VaR
+TVaR <- mean(valeurs_au_dessus)
+TVaR
+
+```
+
+La TVaR, quant à elle, a été calculée comme étant la moyenne des rendements qui excèdent la VaR au niveau de 99%. La valeur obtenue est de 0.132969. Cela signifie que, en moyenne, dans le pire 1% des cas, les pertes pourraient dépasser 13.2969%.
+
+```{r}
+#VaR avec un niveau de confiance de 95%.
+a = 0.95
+c = 1-a
+mu = mean(data_rendements$rendements)
+sigma = sd(data_rendements$rendements)
+VaR.norm = sigma*qnorm(a) + mu
+VaR.norm
+```
+
+Nous avons également décidé de calculer une VaR normale avec un niveau de confiance de 95% mais cette fois ci, en utilisant une approche paramétrique basée sur la moyenne et l'écart-type des rendements. La valeur calculée est de 0.1211974, suggérant qu'avec 95% de confiance, on ne s'attend pas à perdre plus de 12.11974% de la valeur du portefeuille en une seule journée sous des conditions de marché normales et en supposant une distribution normale des rendements.
+
+## **Mesures de risque**
+
+```{r}
+# Calculer les mesures de risque
+mu <- mean(data_rendements$rendements)
+sigma <- sd(data_rendements$rendements)
+VaR_95 <- quantile(data_rendements$rendements, probs = 0.95)
+ES_95 <- mean(data_rendements$r[data_rendements$rendements >= VaR_95])
+
+# Histogramme des rendements
+ggplot(data = data_rendements, aes(x = rendements)) +
+  geom_histogram(binwidth = 0.005, fill = "lightblue", color = "black", alpha = 0.7) +
+  geom_vline(xintercept = mu, color = "red", linetype = "dashed", linewidth = 1) +  # moyenne
+  geom_vline(xintercept = mu + sigma, color = "green", linetype = "dashed", linewidth = 1) +  # écart-type
+  geom_vline(xintercept = VaR_95, color = "blue", linetype = "dashed", linewidth = 1) +  # VaR à 95%
+  geom_vline(xintercept = ES_95, color = "purple", linetype = "dashed", linewidth = 1) +  # Expected Shortfall à 95%
+  labs(x = "Rendements", y = "Fréquence", title = "Distribution des rendements avec mesures de risque") + xlim(c(-0.2,0.2))
+
+```
+
+Nous avons enrichi notre analyse de risque par la création d'un histogramme des rendements du Bitcoin, y incorporant des lignes verticales représentant différentes mesures de risque.
+
+La ligne rouge indique la moyenne des rendements, qui fournit un point de référence pour évaluer les gains et les pertes typiques sur la période considérée.
+
+La ligne verte illustre la déviation standard ajoutée à la moyenne, offrant une visualisation de la dispersion standard autour de la moyenne. C'est un outil utile pour évaluer jusqu'où les rendements normaux peuvent s'étendre.
+
+La ligne bleue représente la Value at Risk (VaR) à 95%, un outil de gestion des risques qui montre le niveau de perte qui n'est pas dépassé 95% du temps. Cette mesure est essentielle pour les investisseurs soucieux de limiter leurs pertes potentielles.
+
+Enfin, la ligne violette indique l'Expected Shortfall (ES) à 95%, également connu sous le nom de Tail Value at Risk (TVaR). C'est la perte moyenne attendue dans le pire 5% des cas, fournissant une mesure plus extrême et informative du risque que la VaR seule.
+
+## **Méthode des blocs maximas**
+
+```{r}
+## Construction des blocs maximas
+## Plage de données sur 14 années -> on crée 14 blocs
+MV<-matrix(rendements,ncol=14,byrow=T)
+
+## max’s blocs
+BlocsMV<-apply(MV,1,max)
+
+## Calcul des 4 premiers moments
+MU.B<-mean(BlocsMV)
+ET.B<-sqrt(mean((BlocsMV-MU.B)^2))
+skewness.B<-mean(((BlocsMV-MU.B)/ET.B)^3)
+kurto.B<-mean(((BlocsMV-MU.B)/ET.B)^4) -3
+
+cat(MU.B, ET.B, skewness.B, kurto.B)
+
+## Interpretation graphique de l'estimateur de Hill
+hill(BlocsMV,option="alpha")
+hill(BlocsMV,option="xi")
+
+## Histogramme des blocsMV
+hist(BlocsMV,breaks=50)
+
+## Création modele GEV
+ModeleM<-gev(BlocsMV)
+print(ModeleM) ## observer la valeur 𝜉(positive donc Freichet)
+
+## observation du Hill plot
+XiM<-ModeleM$par.ests[1]
+SigmaM<-ModeleM$par.ests[2]
+MuM<-ModeleM$par.ests[3]
+
+## Density function
+Density<-function(x) evir::dgev(x, xi = XiM, mu = MuM, sigma = SigmaM)
+plot(Density,xlim=c(min(BlocsMV),max(BlocsMV)))
+```
+
+Nous nous sommes ici attaqué à la méthode des Blocs Maximas. Il s'agit d'un moyen pratique pour évaluer et modélirer le risques des rendements extrêmes. Dans le cadre de cette méthode, le jeu de données est segmenté en blocs (ici, 14 blocs, correspondant à des périodes annuelles sur une durée totale de 14 ans) et les maximums de chaque bloc sont extraits pour l'analyse.
+
+Nous avons calculé dans un premier temps les quatres premiers moments. Cela permet de nous donner une idée de la forme de la distribution des valeurs extrêmes. Un skewness positif indique une distribution avec une queue plus lourde à droite, et un kurtosis élevé suggère une tendance aux valeurs extrêmes encore plus prononcée que celle d'une distribution normale.
+
+L'estimateur de Hill est ensuite utilisé pour estimer l'indice de queue, qui est essentiel pour comprendre la lourdeur des queues de la distribution des rendements. Dans les graphiques Hill, le choix du seuil est important : un seuil trop bas inclut trop de données et peut biaiser l'estimateur, tandis qu'un seuil trop élevé peut conduire à des estimations avec une grande variance due à un échantillon trop petit. C'est pourquoi nous testons avec l'option "xi" et l'option "alpha"
+
+Graphique du alpha : ce graphique montre que pour les seuils inférieurs (côté gauche), l'indice alpha commence très élevé, ce qui suggère une lourdeur moindre de la queue. À mesure que le seuil augmente (nous excluons les données moins extrêmes), l'indice diminue, indiquant une queue plus lourde. Toutefois, au-delà d'un certain point, l'indice commence à augmenter, ce qui pourrait indiquer que le seuil est devenu trop élevé et que nous perdons trop de données extrêmes pour faire une estimation fiable.
+
+Graphique du xi : Ce graphique présente une forme similaire, mais l'indice xi reste relativement plus stable sur une plus grande gamme de seuils avant d'augmenter à la fin. Cela suggère que le jeu de données contient une proportion consistante de valeurs extrêmes, et que la queue de la distribution est lourde.
+
+Pour revenir sur le choix du seuil : idéalement, nous recherchons une plage où l'indice de queue est relativement stable avant que l'effet du seuil ne soit trop grand.
+
+L'analyse du modèle GEV (Generalized Extreme Value) fournit des paramètres cruciaux pour comprendre la distribution des rendements extrêmes. Dans ce modèle, le paramètre xi (ξ), aussi appelé le paramètre de forme, est essentiel car il détermine le type de distribution des valeurs extrêmes :
+
+Si ξ \> 0, la distribution est de type Frechet, indiquant une queue de distribution lourde, ce qui implique une probabilité plus élevée de valeurs extrêmes significatives. Si ξ \< 0, la distribution est de type Weibull, qui a une queue finie et donc une probabilité moindre de valeurs extrêmes. Si ξ = 0, la distribution tend vers une distribution de type Gumbel, souvent utilisée pour modéliser les extrêmes d'un processus avec une queue exponentielle.
+
+Dans notre cas, le paramètre xi est positif (environ 0.287), ce qui signifie que la distribution des rendements extrêmes du Bitcoin suit une distribution de Frechet. Cela indique une probabilité non négligeable d'observer des valeurs extrêmes. Le modèle est soutenu par une bonne quantité de données (n=354), et les estimations des paramètres semblent fiables au vu des erreurs standards relativement faibles associées.
+
+Enfin, nous avons afficher la densité générée à l'aide de notre modèle et nous observons une certaine cohérence dans le sens où le pic de la densité est similaire et au même niveau sur les abscisses que le pic de la distribution des blocs.
+
+```{r}
+fit_data_rendements = fevd(BlocsMV,type="GEV")
+```
+
+```{r}
+plot(fit_data_rendements)
+```
+
+Le premier graphique est un QQ-plot (quantile-quantile plot), qui compare les quantiles empiriques des données avec ceux théoriquement attendus par le modèle GEV. Un alignement des points le long de la ligne 1:1 indiquerait un ajustement parfait. Nous observons ici que les quantiles empiriques s'alignent bien avec les quantiles théoriques pour la plupart des données, bien qu'il y ait quelques écarts pour les valeurs extrêmes les plus élevées. Cela suggère que le modèle GEV correspond bien aux données pour la majorité de la distribution, mais il pourrait ne pas capturer parfaitement le comportement des queues extrêmes les plus épaisses.
+
+Le deuxième graphique, un P-P plot (probability-probability plot), montre la probabilité cumulée des données empiriques par rapport à celle simulée à partir du modèle. Encore une fois, les points suivent étroitement la ligne 1:1 à l'exception des extrêmes, ce qui indique que la distribution GEV choisie correspond généralement bien à la structure des données observées.
+
+Le troisième graphique illustre la densité empirique des données comparée à la densité théorique estimée par le modèle GEV. La densité empirique correspond à la fréquence des observations à différents niveaux de rendement, tandis que la courbe de densité théorique est dérivée de la fonction de densité du modèle GEV. Une superposition étroite entre les deux courbes confirmerait l'adéquation du modèle GEV à nos données. Il est évident que la densité modélisée capture bien la forme de la distribution des données, bien que des différences soient visibles dans les extrêmes.
+
+Le dernier graphique représente la relation entre les niveaux de retour et les périodes de retour pour les valeurs extrêmes. Les périodes de retour sont une transformation des données de fréquence en une estimation du temps attendu entre les événements extrêmes. Les cercles représentent les périodes de retour empiriques des données, tandis que la ligne solide représente l'estimation du modèle GEV. On observe que le modèle prévoit des niveaux de rendement croissants pour des périodes de retour de plus en plus longues, ce qui est caractéristique des distributions de valeurs extrêmes. Le modèle semble sous-estimer légèrement la période de retour pour les événements les plus extrêmes.
+
+```{r}
+summary(fit_data_rendements)
+```
+
+Le modèle GEV ajusté présente une valeur de log-vraisemblance négative de -575.6691, ce qui indique la qualité de l'ajustement du modèle aux données. Les paramètres estimés pour la localisation, l'échelle et la forme sont respectivement de 0.04533327, 0.03445837 et 0.28676954, avec des erreurs standards relativement faibles. La valeur positive du paramètre de forme confirme que la distribution des rendements suit une distribution de type Fréchet, ce qui implique une queue de distribution lourde et donc un risque plus élevé de valeurs extrêmes.
+
+Le modèle affiche également un indice AIC (Akaike Information Criterion) de -1145.338 et un BIC (Bayesian Information Criterion) de -1133.73. Ces indicateurs servent à évaluer la qualité de l'ajustement du modèle tout en pénalisant la complexité du modèle. Plus ces valeurs sont basses, meilleur est l'ajustement du modèle en prenant en compte le nombre de paramètres estimés.
+
+## **Méthode POT**
+
+On utilise la méthode POT (Peak Over Threshold) pour modéliser le comportement extrême des rendements du Bitcoin. Cette méhtode se concentre sur la modélisation de la queue de distribution. L'idée est que le comportement extrême peut être mieux compris et prédit en se concentrant uniquement sur les données les plus extrêmes qui sont donc celles qui dépassent le seuil.
+
+On applique la méthode en 4 étapes :
+
+1.  On définit notre seuil, le seuil doit être suffisament haut pour isoler le comportement extrême, mais pas trop haut de manière à avoir des données fiables.
+
+2.  On modélise les excès (la différence entre les observations et le seuilà) en utilisant une distribution de Paretto généralisée (GPD).
+
+3.  
+
+```{r}
+quantile(data_rendements$rendements,0.9)
+```
+
+```{r}
+# Visuel du POT
+mrlplot(data_rendements$rendements)
+```
+
+Il s'agit du Mean Residual Life Plot, un outil utilisé pour déterminer le seuil approprié dans la méthode POT. L'axe des abcisses représente les valeurs de seuil possibles, l'axe des ordonnées représente la durée de vie résiduelle moyenne des données qui dépassent le seuil correspondant.
+
+Dans le cas des rendements du Bitcoin, la Mean Residual Life Time peut être interprêtée comme le rendement excédentaire moyen au-dessus du seuil considéré.
+
+Lorsque le `threshold` est négatif, on éxamine les rendements inférieurs à 0, ce qui correspond au perte. La durée de vie moyenne diminue à mesure qu'on se rapproche de la ligne de gain/perte nulle. Autour de 0, il y a un changement de tendance puisque c'est le point où l'on passe des pertes aux gains. Lorsque le `threshold`est positif, le graphique montre la moyenne des excédents des rendements qui dépassent le seuil. On cherche un point où la courbe se stabilise ou augmente linéairement, ce qui peut indiquer une zone où la distribution des excédents peut être modélisée par une GPD.
+
+La zone où la courbe commence à augementer de manière constante (environ à .05) semble être un bon candidat pour l'analyse POT, ce qui correspond approximativement au quantile à 95% de confiance.
+
+```{r}
+#Définir le seuil pour la méthode POT (95ème percentile)
+seuil <- quantile(data_rendements$rendements, prob = 0.95)
+
+# Ajuster une distribution GPD aux données POT
+fit_gpd <- fitgpd(data_rendements$rendements, threshold = seuil)
+
+summary(fit_gpd)
+
+plot(fit_gpd)
+
+```
+
+Probability Plot : Ce graohe compare les probabilités empiriques avec celles prédites par le modèle GPD. Si les points suivent la ligne à 45 degrés, cela indique un bon ajustement.
+
+QQ-Plot : Il s'agit d'une autre façon de visualiser l'ajustement du modèle. Les points doivent idéalement se trouver sur la ligne de référence.Dans notre cas on remarque que les points semblent globalement suivre la ligne centrale, bien qu'il y ait quelques disparités, notamment entre 0.3 et 0.4 et entre 0.75 et 0.85.
+
+Return Level Plot : Ce graphe nous montre les niveaux de retour estimés par le modèle GPD pour différentes pérodes de retourn qui indiquent la fréquence à laquelle on peut s'attendre à observer un évènement extrême.
+
+```{r}
+# Générer des données de valeurs extrêmes 
+set.seed(123)
+donnees_extremes <- rnorm(1000, mean = 0, sd = 1)
+
+# Définition du seuil pour la méthode POT 
+seuil_rnorm <- quantile(donnees_extremes, prob = 0.90)
+
+# Extraire les valeurs excédant le seuil
+valeurs_excès <- donnees_extremes[donnees_extremes > seuil_rnorm]
+
+# Ajuster une distribution GPD aux valeurs excédant le seuil
+fit_gpd <- fitgpd(valeurs_excès, threshold = seuil_rnorm)
+
+summary(fit_gpd)
+
+plot(fit_gpd)
+
+```
+
+```{r}
+# Excès et dépassements
+pot_data_rendements <- as.numeric(data_rendements$rendements)
+excess_data_rendements <- pot_data_rendements[pot_data_rendements > seuil]
+exceedances <- length(excess_data_rendements)
+
+# Afficher le nombre d'excès et les dépassements
+cat("Nombre d'excès :", length(excess_data_rendements), "\n")
+cat("Nombre de dépassements :", exceedances, "\n")
+
+```
+
+## **Dépendance et saisonnalité**
+
+```{r}
+# Agréger les données par mois
+moyennes_mensuelles <- aggregate(rendements ~ Mois, data = data_rendements, FUN = mean)
+
+# Appliquer l'analyse de Fourier pour détecter la saisonnalité
+fft_result <- fft(moyennes_mensuelles$rendements)
+
+# Tracé des composantes fréquentielles
+plot(abs(fft_result), type = "b", xlab = "Fréquence", ylab = "Amplitude", main = "Analyse de Fourier pour la dépendance saisonnière")
+
+```
+
+```{r}
+# Agrégation des données par mois
+moyennes_mensuelles <- aggregate(rendements ~ Mois, data = data_rendements, FUN = mean)
+
+# Moyenne mobile des rendements par mois
+plot(moyennes_mensuelles$Mois, moyennes_mensuelles$rendements, type = "l", xlab = "Mois", ylab = "Rendements moyennes", main = "Saisonnalité des rendements")
+
+```
+
+La première analyse, illustrée par le graphique de Fourier, a permis de déceler des fréquences dominantes dans les données de rendements mensuels agrégés. La transformation de Fourier rapide (FFT) révèle les composantes fréquentielles présentes dans la série temporelle. La présence de pics significatifs indique des périodicités dans les rendements. Les amplitudes observées suggèrent que les composantes à plus basse fréquence (moins d'une fois par mois) possèdent une plus grande importance, indiquant une possible tendance saisonnière sur une échelle temporelle plus large que le mois. Cependant, aucune fréquence particulière ne se démarque fortement, ce qui pourrait signifier que la saisonnalité n'est pas très prononcée ou que d'autres facteurs non saisonniers influencent les rendements.
+
+Le deuxième graphique montre les moyennes mensuelles des rendements, révélant des variations qui pourraient être interprétées comme une saisonnalité. On observe des changements dans les rendements moyens selon les mois, avec certains mois affichant des rendements moyens supérieurs à d'autres. Toutefois, sans un schéma clair et répétitif, il est difficile de tirer des conclusions définitives sur une saisonnalité forte.
+
+En somme, ces analyses fournissent des indications initiales sur la présence potentielle de tendances et de comportements saisonniers dans les rendements du Bitcoin, mais elles ne sont pas concluantes. Il se pourrait que les dynamiques de marché sous-jacentes ou des facteurs exogènes influent sur ces observations. Une analyse plus approfondie, éventuellement sur des données s'étendant sur plusieurs cycles annuels et avec des méthodes complémentaires, serait nécessaire pour confirmer et caractériser avec précision la nature de toute saisonnalité dans les rendements du Bitcoin.
+
+# **Copules**
+
+L'analyse des copules joue un rôle essentiel dans la modélisation des comportements extrêmes, en particulier lorsqu'il est nécessaire de comprendre la dépendance entre différentes variables aléatoires. Nous avons décider de comparer les rendements du BTC à ceux de l'ETH, qui a priori, semblent être fortement dépendants.
+
+```{r}
+# Charger les données du Bitcoin 
+data_bitcoin <- read.csv('/Users/valentinfried/Downloads/Bitcoin History.csv', header = TRUE, sep = ",")
+rendements_bitcoin <- (data_bitcoin$Change..)
+
+data_rendements_bitcoin <- data.frame(rendements_bitcoin)
+data_rendements_bitcoin$date <- data_bitcoin$Date
+
+#convertir Date en Date
+data_rendements_bitcoin$date <- as.Date(data_rendements_bitcoin$date, format = "%b %d, %Y")
+str(data_rendements_bitcoin)
+
+# Changement de mes rendements en chiffre et non pourcentage
+data_rendements_bitcoin <- data_rendements_bitcoin %>%
+  mutate(rendements_bitcoin = as.numeric(gsub("%", "", rendements_bitcoin)) / 100)
+
+
+# Charger les données de l'Ethereum 
+data_ether <- read.csv('/Users/valentinfried/Downloads/Ethereum Historical Data3.csv', header = TRUE, sep = ",")
+rendements_ether <- (data_ether$Change..)
+
+data_rendements_ether <- data.frame(rendements_ether)
+data_rendements_ether$date <- data_ether$Date
+
+#convertir Date en Date
+data_rendements_ether$date <- as.Date(data_rendements_ether$date, format = "%m/%d/%Y")
+str(data_rendements_ether)
+
+# Changement de mes rendements en chiffre et non pourcentage
+data_rendements_ether <- data_rendements_ether %>%
+  mutate(rendements_ether = as.numeric(gsub("%", "", rendements_ether)) / 100)
+
+
+# Aligner les périodes des données
+common_start <- max(min(data_rendements_bitcoin$date), min(data_rendements_ether$date))
+common_end <- min(max(data_rendements_bitcoin$date), max(data_rendements_ether$date))
+
+bitcoin_data_filtered <- filter(data_rendements_bitcoin, date >= common_start & date <= common_end)
+ether_data_filtered <- filter(data_rendements_ether, date >= common_start & date <= common_end)
+
+# Fusionner les données sur la date
+combined_data <- merge(bitcoin_data_filtered, ether_data_filtered, by = "date", suffixes = c("Bitcoin", "Ethereum"))
+
+plot(combined_data$rendements_bitcoin ~ combined_data$rendements_ether, main = "BTC vs ETH", xlab = "BTC", ylab = "OIL", type='p', col='darkgreen')
+
+# Linéaire donc pas frank
+
+# Correlation pour voir positive ou négative
+correlation <- cor(combined_data$rendements_bitcoin, combined_data$rendements_ether, method = "pearson")
+
+# On choisit la copule Normale suite à l'observation de la linéarité des données
+
+# On cherche si queue épaisse ou lourde avec kurtosis (pas très utile mtn qu'on sait que c'est copule Normale)
+kurtosis_btc <- kurtosis(combined_data$rendements_bitcoin)
+kurtosis_ether <- kurtosis(combined_data$rendements_ether)
+
+# On obtient kurtosis BTC positif -> queue lourde
+# On obtient kurtosis ETH positif -> queue lourde
+
+# Création de la copule Normale
+CopuleNorm <- normalCopula(param = correlation, dim = 2)
+
+# Génération de données à partir de la copule (2000 dans notre exemple comme dans l'exo1)
+Donnees_Cop <- rCopula(2000, CopuleNorm)
+
+# Affichage Copule Données
+plot(Donnees_Cop[,1], Donnees_Cop[,2], pch = 19, col = "darkgreen",cex = 0.4)
+```
